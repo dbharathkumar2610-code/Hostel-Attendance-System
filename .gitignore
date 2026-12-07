@@ -1,0 +1,26 @@
+# Python & virtual environment
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# Node
+node_modules/
+
+# Local runtime secrets, SQLite database, backups & uploads
+instance/
+backups/
+uploads/
+.certs/
+
+# Logs & OS artifacts
+*.log
+.DS_Store
+Thumbs.db
+
+# Local ESP32 Wi-Fi & device credentials & exported archives (never commit to Git)
+esp32_firmware/hostel_gate_esp32/arduino_secrets.h
+esp32_firmware/*.zip
+*.zip

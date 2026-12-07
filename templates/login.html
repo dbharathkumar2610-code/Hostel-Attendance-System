@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hostel Attendance System — Sign In</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}" />
+</head>
+<body>
+  <div class="login-shell">
+    <div class="login-card">
+      <div class="login-header">
+        <h1>Hostel Attendance System</h1>
+        <p>SQLite-backed Automatic Camera &amp; Face Recognition Portal</p>
+      </div>
+
+      <form id="loginForm">
+        <div class="form-group">
+          <label for="username">Username</label>
+          <input id="username" name="username" type="text" autocomplete="username" required placeholder="Enter username" />
+        </div>
+        <div class="form-group">
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required placeholder="Enter password" />
+        </div>
+        <button id="loginBtn" type="submit" class="btn btn-primary" style="width: 100%; margin-top: 6px;">
+          Sign In
+        </button>
+        <div id="loginError" class="status-msg err" style="margin-top: 10px;"></div>
+      </form>
+
+      <div class="demo-accounts">
+        <small>Seeded Database Accounts (each tab signs in independently):</small>
+        <div class="demo-pills">
+          <button type="button" class="btn btn-sm" data-user="admin" data-pass="admin123">Admin</button>
+          <button type="button" class="btn btn-sm" data-user="mentor1" data-pass="mentor123">Mentor</button>
+          <button type="button" class="btn btn-sm" data-user="student1" data-pass="student123">Student</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const form = document.getElementById('loginForm');
+    const errEl = document.getElementById('loginError');
+    const btn = document.getElementById('loginBtn');
+
+    document.querySelectorAll('[data-user]').forEach((b) => {
+      b.addEventListener('click', () => {
+        errEl.textContent = '';
+        document.getElementById('username').value = b.dataset.user;
+        document.getElementById('password').value = b.dataset.pass;
+      });
+    });
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      errEl.textContent = '';
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: document.getElementById('username').value.trim(),
+            password: document.getElementById('password').value
+          })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          if (data.tab_token) {
+            try {
+              sessionStorage.setItem('hostelTabToken', data.tab_token);
+            } catch {}
+            window.location.href = '/dashboard?tab_token=' + encodeURIComponent(data.tab_token);
+          } else {
+            window.location.href = '/dashboard';
+          }
+        } else {
+          errEl.textContent = data.error || 'Login failed';
+        }
+      } catch (err) {
+        errEl.textContent = 'Network error: ' + err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

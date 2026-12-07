@@ -1,0 +1,36 @@
+app = "hostel-attendance-kavien"
+primary_region = "sin"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  PORT = "5000"
+  HOSTEL_DATA_DIR = "/data"
+  HOSTEL_BACKUP_DIR = "/data/backups"
+  FACE_MATCH_THRESHOLD = "0.50"
+  TZ = "Asia/Kolkata"
+
+[http_service]
+  internal_port = 5000
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "10s"
+    grace_period = "20s"
+    method = "GET"
+    path = "/api/health"
+
+[[mounts]]
+  source = "hostel_data"
+  destination = "/data"
+
+[[vm]]
+  memory = "1gb"
+  cpu_kind = "shared"
+  cpus = 1

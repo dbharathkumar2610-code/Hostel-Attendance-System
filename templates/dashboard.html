@@ -1,0 +1,1114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hostel Attendance Dashboard — {{ user.role|capitalize }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css', v='20261205u') }}" />
+  <script>
+    (function () {
+      const params = new URLSearchParams(window.location.search);
+      const urlTok = params.get('tab_token');
+      const serverTok = {{ (tab_token or '') | tojson }};
+      try {
+        if (urlTok) {
+          sessionStorage.setItem('hostelTabToken', urlTok);
+        } else {
+          const existingTok = sessionStorage.getItem('hostelTabToken');
+          if (existingTok && existingTok !== serverTok) {
+            window.location.replace('/dashboard?tab_token=' + encodeURIComponent(existingTok));
+            return;
+          }
+          if (serverTok) {
+            sessionStorage.setItem('hostelTabToken', serverTok);
+            window.history.replaceState(null, '', '/dashboard?tab_token=' + encodeURIComponent(serverTok));
+          }
+        }
+      } catch {}
+
+      const origFetch = window.fetch.bind(window);
+      window.fetch = function (input, init) {
+        let tok = '';
+        try {
+          tok = sessionStorage.getItem('hostelTabToken') || '';
+        } catch {}
+        if (tok) {
+          const urlStr = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+          if (urlStr.startsWith('/') || urlStr.startsWith(window.location.origin)) {
+            const opts = Object.assign({}, init || {});
+            const headers = new Headers(
+              opts.headers || (typeof input !== 'string' && input && input.headers ? input.headers : undefined)
+            );
+            if (!headers.has('X-Tab-Token')) {
+              headers.set('X-Tab-Token', tok);
+            }
+            opts.headers = headers;
+            return origFetch(input, opts);
+          }
+        }
+        return origFetch(input, init);
+      };
+    })();
+  </script>
+</head>
+<body data-role="{{ user.role }}" data-username="{{ user.username }}" data-fullname="{{ user.full_name }}">
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <div>
+        <h1>Hostel Attendance System</h1>
+        <span>SQLite + Flask SQLAlchemy • {{ user.role|capitalize }} Portal</span>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      {% if user.role == 'admin' %}
+      <span id="globalCameraIndicator" class="pill warn">
+        <span class="pulse-dot"></span>
+        <span id="globalCameraIndicatorText">Checking Camera...</span>
+      </span>
+      {% endif %}
+      <button id="desktopNotifBtn" type="button" class="pill warn" style="cursor: pointer;">
+        <span class="pulse-dot"></span>
+        <span id="desktopNotifBtnText">Enable Pop-Out Alerts</span>
+      </button>
+      {% if user.role == 'admin' %}
+      <button id="adminOpenStudentTabBtn" type="button" class="btn btn-sm btn-primary">Open Student Tab</button>
+      {% endif %}
+      <a href="/login" target="_blank" class="btn btn-sm">+ Open New Role Tab</a>
+      <span class="pill">{{ user.full_name }} ({{ user.role|upper }})</span>
+      <button id="logoutBtn" class="btn btn-sm">Sign Out</button>
+    </div>
+  </header>
+
+  <main class="main-wrap">
+    <!-- Role-Scoped Database KPIs -->
+    <section class="kpi-grid" id="kpiGrid">
+      {% if user.role == 'admin' %}
+      <div class="kpi-card"><div class="kpi-label">Total Students</div><div class="kpi-value" id="kpiTotalStudents">—</div></div>
+      <div class="kpi-card"><div class="kpi-label">Present Today</div><div class="kpi-value" id="kpiPresentToday" style="color: var(--ok);">—</div></div>
+      <div class="kpi-card"><div class="kpi-label">Absent Today</div><div class="kpi-value" id="kpiAbsentToday" style="color: var(--warn);">—</div></div>
+      <div class="kpi-card"><div class="kpi-label">Registered Faces</div><div class="kpi-value" id="kpiRegisteredFaces">—</div></div>
+      <div class="kpi-card"><div class="kpi-label">Notifications Stored</div><div class="kpi-value" id="kpiNotifications">—</div></div>
+      {% elif user.role == 'mentor' %}
+      <div class="kpi-card"><div class="kpi-label">Assigned Students</div><div class="kpi-value" id="kpiTotalStudents">—</div></div>
+      <div class="kpi-card"><div class="kpi-label">Present Today</div><div class="kpi-value" id="kpiPresentToday" style="color: var(--ok);">—</div></div>
+      <div class="kpi-card"><div class="kpi-label">Absent Today</div><div class="kpi-value" id="kpiAbsentToday" style="color: var(--warn);">—</div></div>
+      <div class="kpi-card"><div class="kpi-label">Today's Rate</div><div class="kpi-value" id="kpiMentorRate">—</div></div>
+      <div class="kpi-card"><div class="kpi-label">Notifications</div><div class="kpi-value" id="kpiNotifications">—</div></div>
+      {% else %}
+      <div class="kpi-card"><div class="kpi-label">Student ID</div><div class="kpi-value" id="kpiStudentCode" style="font-size: 1.35rem;">—</div></div>
+      <div class="kpi-card"><div class="kpi-label">Today's Status</div><div class="kpi-value" id="kpiPresentToday" style="font-size: 1.25rem; color: var(--ok);">—</div></div>
+      <div class="kpi-card"><div class="kpi-label">Days Present</div><div class="kpi-value" id="kpiTotalDaysPresent">—</div></div>
+      <div class="kpi-card"><div class="kpi-label">Attendance Rate</div><div class="kpi-value" id="kpiStudentRate">—</div></div>
+      <div class="kpi-card"><div class="kpi-label">Notifications</div><div class="kpi-value" id="kpiNotifications">—</div></div>
+      {% endif %}
+    </section>
+
+    <!-- Navigation Tabs -->
+    <nav class="nav-tabs" id="navTabs">
+      {% if user.role == 'admin' %}
+      <button class="tab-btn active" data-tab="tab-camera">Live Camera Monitoring</button>
+      <button class="tab-btn" data-tab="tab-students">Students &amp; Mentors</button>
+      <button class="tab-btn" data-tab="tab-faces">Face Registration</button>
+      <button class="tab-btn" data-tab="tab-attendance">Attendance History</button>
+      <button class="tab-btn" data-tab="tab-notifications">Notifications &amp; Demo</button>
+      <button class="tab-btn" data-tab="tab-timeline">Demo Timeline</button>
+      <button class="tab-btn" data-tab="tab-system">Hardware, Activity &amp; Backups</button>
+      {% elif user.role == 'mentor' %}
+      <button class="tab-btn active" data-tab="tab-mentor-students">Assigned Students</button>
+      <button class="tab-btn" data-tab="tab-attendance">Assigned Attendance</button>
+      <button class="tab-btn" data-tab="tab-notifications">Notifications</button>
+      {% else %}
+      <button class="tab-btn active" data-tab="tab-student-profile">My Profile &amp; Overview</button>
+      <button class="tab-btn" data-tab="tab-student-attendance">My Attendance History</button>
+      <button class="tab-btn" data-tab="tab-notifications">My Notifications</button>
+      {% endif %}
+    </nav>
+
+    {% if user.role == 'admin' %}
+    <!-- ================================================================ -->
+    <!-- ADMIN TAB 1: LIVE CAMERA MONITORING (ALWAYS-ON AUTOMATIC)        -->
+    <!-- ================================================================ -->
+    <section id="tab-camera" class="tab-panel">
+      <div class="two-col">
+        <div class="card">
+          <div class="card-header">
+            <h2>Live Camera Monitoring</h2>
+            <span id="camFeedBadge" class="pill warn">
+              <span class="pulse-dot"></span>
+              <span id="camFeedBadgeText">Awaiting Operator Authorization</span>
+            </span>
+          </div>
+
+          <div class="camera-stage" id="cameraStage">
+            <video id="cameraVideo" autoplay playsinline muted class="mirrored"></video>
+            <canvas id="overlayCanvas"></canvas>
+            <div id="livePresentOverlay" class="present-overlay hidden">PRESENT</div>
+            <div id="cameraAuthPrompt" class="camera-auth-prompt">
+              <h3 style="margin-top: 0;">Operator Camera Authorization</h3>
+              <p style="color: var(--muted); font-size: 0.9rem;">
+                Camera monitoring runs continuously and marks attendance automatically without student buttons.
+                Authorize camera access to begin always-on monitoring.
+              </p>
+              <button id="authorizeCameraBtn" class="btn btn-primary">
+                Authorize &amp; Start Camera Monitoring
+              </button>
+            </div>
+          </div>
+
+          <div id="cameraHardwareBanner" class="banner hidden"></div>
+          <div id="liveConfirmationBanner" class="banner ok hidden"></div>
+
+          <div class="controls-row">
+            <select id="cameraDeviceSelect" aria-label="Select Camera"></select>
+            <button id="adminStartCamBtn" class="btn btn-success">Start Camera</button>
+            <button id="adminStopCamBtn" class="btn btn-danger" disabled>Stop (Maintenance)</button>
+            <button id="toggleMirrorBtn" class="btn">Mirror: On</button>
+            <button id="toggleSoundBtn" class="btn">Beep Sound: On</button>
+          </div>
+          <div class="status-msg" id="cameraControlMsg">
+            Automatic recognition runs continuously while authorized. Students do not press any scan button.
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Live Recognition Telemetry</h3>
+            <span class="pill" style="font-size: 0.76rem;">Auto Mode • No Manual Scan</span>
+          </div>
+
+          <div class="telemetry-grid">
+            <div class="telemetry-item">
+              <div class="label">Camera Connection Status</div>
+              <div class="val" id="camConnStatus">Initializing...</div>
+            </div>
+            <div class="telemetry-item">
+              <div class="label">Face Detection Status</div>
+              <div class="val" id="faceDetectStatus">Waiting for camera</div>
+            </div>
+            <div class="telemetry-item">
+              <div class="label">Recognized Student Name</div>
+              <div class="val" id="recStudentName">—</div>
+            </div>
+            <div class="telemetry-item">
+              <div class="label">Student ID</div>
+              <div class="val" id="recStudentId">—</div>
+            </div>
+            <div class="telemetry-item">
+              <div class="label">Attendance Marking Status</div>
+              <div class="val" id="recAttendanceStatus">Waiting</div>
+            </div>
+            <div class="telemetry-item">
+              <div class="label">Last Recognized Time</div>
+              <div class="val" id="recLastTime">—</div>
+            </div>
+            <div class="telemetry-item" style="grid-column: span 2;">
+              <div class="label">Unknown Face Detection Status</div>
+              <div class="val" id="unknownFaceStatus">No unknown faces detected</div>
+            </div>
+          </div>
+
+          <div class="card-header" style="margin-top: 6px;">
+            <h3>Today's Live Attendance Feed</h3>
+            <div class="controls-row">
+              <button id="refreshLiveFeedBtn" type="button" class="btn btn-sm">Refresh</button>
+              <button id="clearLiveFeedBtn" type="button" class="btn btn-sm">Clear</button>
+            </div>
+          </div>
+          <div class="table-wrap" style="max-height: 240px; overflow-y: auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Student ID</th>
+                  <th>Name</th>
+                  <th>Time</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody id="liveAttendanceFeedBody">
+                <tr><td colspan="4" style="color: var(--muted);">Loading from database...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- ADMIN TAB 2: STUDENTS & MENTORS                                  -->
+    <!-- ================================================================ -->
+    <section id="tab-students" class="tab-panel hidden">
+      <div class="equal-two-col">
+        <div class="card">
+          <div class="card-header"><h3>Register New Student</h3></div>
+          <form id="createStudentForm">
+            <div class="equal-two-col" style="gap: 10px;">
+              <div class="form-group">
+                <label for="stuIdInput">Unique Student ID *</label>
+                <input id="stuIdInput" required placeholder="e.g. STU-1002" />
+              </div>
+              <div class="form-group">
+                <label for="stuNameInput">Full Name *</label>
+                <input id="stuNameInput" required placeholder="Student full name" />
+              </div>
+              <div class="form-group">
+                <label for="stuDeptInput">Department *</label>
+                <input id="stuDeptInput" required placeholder="e.g. Computer Science" />
+              </div>
+              <div class="form-group">
+                <label for="stuRoomInput">Hostel Room</label>
+                <input id="stuRoomInput" placeholder="e.g. A-105" />
+              </div>
+              <div class="form-group">
+                <label for="stuMentorSelect">Assign Mentor</label>
+                <select id="stuMentorSelect"></select>
+              </div>
+              <div class="form-group">
+                <label for="stuPhoneInput">Phone</label>
+                <input id="stuPhoneInput" placeholder="+91-..." />
+              </div>
+              <div class="form-group">
+                <label for="stuUsernameInput">Login Username</label>
+                <input id="stuUsernameInput" placeholder="Defaults to lowercase ID" />
+              </div>
+              <div class="form-group">
+                <label for="stuPasswordInput">Login Password</label>
+                <input id="stuPasswordInput" type="password" placeholder="Default: student123" />
+              </div>
+            </div>
+            <button type="submit" class="btn btn-primary">Save Student to Database</button>
+            <div id="createStudentMsg" class="status-msg" style="margin-top: 8px;"></div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h3>Register New Mentor</h3></div>
+          <form id="createMentorForm">
+            <div class="equal-two-col" style="gap: 10px;">
+              <div class="form-group">
+                <label for="mntCodeInput">Mentor Code *</label>
+                <input id="mntCodeInput" required placeholder="e.g. MNT-002" />
+              </div>
+              <div class="form-group">
+                <label for="mntNameInput">Full Name *</label>
+                <input id="mntNameInput" required placeholder="Mentor name" />
+              </div>
+              <div class="form-group">
+                <label for="mntDeptInput">Department *</label>
+                <input id="mntDeptInput" required placeholder="Department" />
+              </div>
+              <div class="form-group">
+                <label for="mntPhoneInput">Phone</label>
+                <input id="mntPhoneInput" placeholder="+91-..." />
+              </div>
+              <div class="form-group">
+                <label for="mntUserInput">Login Username</label>
+                <input id="mntUserInput" placeholder="Defaults to lowercase code" />
+              </div>
+              <div class="form-group">
+                <label for="mntPassInput">Login Password</label>
+                <input id="mntPassInput" type="password" placeholder="Default: mentor123" />
+              </div>
+            </div>
+            <button type="submit" class="btn btn-primary">Save Mentor to Database</button>
+            <div id="createMentorMsg" class="status-msg" style="margin-top: 8px;"></div>
+          </form>
+        </div>
+      </div>
+
+      <div class="equal-two-col" style="margin-top: 18px;">
+        <div class="card">
+          <div class="card-header">
+            <h3>Today's Student Attendance (Pie Chart)</h3>
+            <span class="pill ok">Live SQLite</span>
+          </div>
+          <div class="pie-card-body">
+            <canvas id="adminStudentsPieCanvas" width="190" height="190" style="width: 190px; height: 190px;"></canvas>
+            <div class="pie-legend" id="adminStudentsPieLegend"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Student Face Registration Status (Pie Chart)</h3>
+            <span class="pill ok">Encrypted Biometrics</span>
+          </div>
+          <div class="pie-card-body">
+            <canvas id="adminFacesPieCanvas" width="190" height="190" style="width: 190px; height: 190px;"></canvas>
+            <div class="pie-legend" id="adminFacesPieLegend"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card hidden" id="editStudentPanel" style="margin-top: 18px; border-color: rgba(59, 130, 246, 0.55);">
+        <div class="card-header">
+          <h3>Change Student Details — <span id="editStuIdLabel">—</span></h3>
+          <button id="cancelEditStuBtn" type="button" class="btn btn-sm">Cancel</button>
+        </div>
+        <form id="editStudentForm">
+          <input id="editStuDbId" type="hidden" />
+          <div class="equal-two-col" style="gap: 10px;">
+            <div class="form-group">
+              <label for="editStuName">Full Name *</label>
+              <input id="editStuName" required />
+            </div>
+            <div class="form-group">
+              <label for="editStuDept">Department *</label>
+              <input id="editStuDept" required />
+            </div>
+            <div class="form-group">
+              <label for="editStuRoom">Hostel Room</label>
+              <input id="editStuRoom" placeholder="e.g. A-105" />
+            </div>
+            <div class="form-group">
+              <label for="editStuPhone">Phone</label>
+              <input id="editStuPhone" placeholder="+91-..." />
+            </div>
+            <div class="form-group">
+              <label for="editStuMentorSelect">Assigned Mentor</label>
+              <select id="editStuMentorSelect"></select>
+            </div>
+            <div class="form-group">
+              <label for="editStuPassword">New Login Password (Optional)</label>
+              <input id="editStuPassword" type="password" placeholder="Leave blank to keep existing" />
+            </div>
+          </div>
+          <div class="controls-row" style="margin-top: 8px;">
+            <button type="submit" class="btn btn-primary">Save Student Changes</button>
+          </div>
+          <div id="editStudentMsg" class="status-msg" style="margin-top: 8px;"></div>
+        </form>
+      </div>
+
+      <div class="card" id="adminStudentFoldersCard" style="margin-top: 18px;">
+        <div class="card-header">
+          <div>
+            <h3>&#128193; Registered Students Folder (Auto-Synced)</h3>
+            <small style="color: var(--muted);">Click any student folder card to view details, edit, or send an alert</small>
+          </div>
+          <div class="controls-row">
+            <span class="pill ok" id="adminFolderCountPill">0 Students</span>
+            <button id="toggleAdminFoldersBtn" type="button" class="btn btn-sm">Collapse Folder</button>
+          </div>
+        </div>
+        <div id="adminStudentFoldersGrid" class="folder-grid"></div>
+      </div>
+
+      <div class="card" style="margin-top: 18px;">
+        <div class="card-header">
+          <h3>Registered Students (SQLite)</h3>
+          <div class="controls-row">
+            <button id="refreshStudentsBtn" type="button" class="btn btn-sm">Refresh</button>
+            <button id="clearStudentsBtn" type="button" class="btn btn-sm">Clear</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Student ID</th>
+                <th>Name</th>
+                <th>Department</th>
+                <th>Room</th>
+                <th>Phone</th>
+                <th>Username</th>
+                <th>Mentor</th>
+                <th>Today's Status</th>
+                <th>Total Present</th>
+                <th>Face Status</th>
+                <th>Notification</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="studentsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top: 18px;">
+        <div class="card-header">
+          <h3>Mentors &amp; Assigned Overview</h3>
+          <div class="controls-row">
+            <button id="refreshMentorsBtn" type="button" class="btn btn-sm">Refresh</button>
+            <button id="clearMentorsBtn" type="button" class="btn btn-sm">Clear</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Mentor Code</th>
+                <th>Name</th>
+                <th>Department</th>
+                <th>Contact</th>
+                <th>Assigned</th>
+                <th>Present / Absent Today</th>
+                <th>Notification</th>
+              </tr>
+            </thead>
+            <tbody id="mentorsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- ADMIN TAB 3: FACE REGISTRATION (PROTECTED & ADMIN ONLY)          -->
+    <!-- ================================================================ -->
+    <section id="tab-faces" class="tab-panel hidden">
+      <div class="two-col">
+        <div class="card">
+          <div class="card-header">
+            <h3>Register Student Face (Encrypted Storage)</h3>
+            <span id="regCamBadge" class="pill warn">
+              <span class="pulse-dot"></span>
+              <span id="regCamBadgeText">Checking Camera...</span>
+            </span>
+          </div>
+
+          <div class="camera-stage" id="regCameraStage" style="aspect-ratio: 16 / 10;">
+            <video id="regCameraVideo" autoplay playsinline muted class="mirrored"></video>
+            <div id="regCameraAuthPrompt" class="camera-auth-prompt hidden">
+              <p style="color: var(--muted); font-size: 0.9rem; margin-top: 0;">
+                Authorize camera access to keep the live registration camera always on.
+              </p>
+              <button type="button" id="regAuthorizeCameraBtn" class="btn btn-primary">
+                Authorize &amp; Start Camera
+              </button>
+            </div>
+          </div>
+
+          <form id="registerFaceForm">
+            <div class="form-group">
+              <label for="faceStudentSelect">Select Student *</label>
+              <select id="faceStudentSelect" required></select>
+            </div>
+            <div class="form-group">
+              <label for="faceFileInput">Upload Face Photo (Optional — or Capture from Always-On Live Camera above)</label>
+              <input id="faceFileInput" type="file" accept="image/*" />
+            </div>
+            <div class="controls-row">
+              <button type="button" id="captureFromLiveBtn" class="btn">Capture Frame from Live Camera</button>
+              <button type="submit" class="btn btn-primary">Encrypt &amp; Save Face</button>
+            </div>
+            <div id="faceRegisterMsg" class="status-msg" style="margin-top: 8px;"></div>
+          </form>
+          <div id="faceCapturePreviewWrap" class="hidden" style="margin-top: 10px;">
+            <small style="color: var(--muted);">Captured Face Preview:</small><br />
+            <img id="faceCapturePreview" style="max-width: 240px; border-radius: 10px; border: 1px solid var(--border); margin-top: 6px;" alt="Captured face preview" />
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Protected Face Registrations</h3>
+            <div class="controls-row">
+              <button id="refreshFacesBtn" type="button" class="btn btn-sm">Refresh</button>
+              <button id="clearFacesBtn" type="button" class="btn btn-sm">Clear</button>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Preview</th>
+                  <th>Face ID</th>
+                  <th>Student</th>
+                  <th>Quality</th>
+                  <th>Encryption</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="facesTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+    {% endif %}
+
+    {% if user.role == 'mentor' %}
+    <!-- ================================================================ -->
+    <!-- MENTOR TAB 1: ASSIGNED STUDENTS, NOTIFICATIONS & REMINDERS       -->
+    <!-- ================================================================ -->
+    <section id="tab-mentor-students" class="tab-panel">
+      <div class="card" style="margin-bottom: 18px;">
+        <div class="card-header">
+          <h3>My Assigned Students (Database Scoped)</h3>
+          <div class="controls-row">
+            <input id="mentorSearchInput" type="text" placeholder="Search name, ID, room..." style="width: 190px;" />
+            <select id="mentorStatusFilter" style="width: auto; min-width: 140px;">
+              <option value="">All Status</option>
+              <option value="Present">Present Today</option>
+              <option value="Absent">Not Marked Today</option>
+            </select>
+            <button id="refreshMentorStudentsBtn" type="button" class="btn btn-sm">Refresh</button>
+            <button id="clearMentorStudentsBtn" type="button" class="btn btn-sm">Clear</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Student ID</th>
+                <th>Name</th>
+                <th>Department</th>
+                <th>Room</th>
+                <th>Today's Status</th>
+                <th>Total Present</th>
+                <th>Face Status</th>
+                <th>Notification</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="studentsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="equal-two-col">
+        <div class="card">
+          <div class="card-header">
+            <h3>Send Reminder to Assigned Student(s)</h3>
+            <span class="pill ok">Database Stored</span>
+          </div>
+          <form id="mentorNotifyForm">
+            <div class="form-group">
+              <label for="mentorNotifyMode">Target</label>
+              <select id="mentorNotifyMode">
+                <option value="selected_student">Selected Assigned Student</option>
+                <option value="absent_students">All Absent Assigned Students Today</option>
+              </select>
+            </div>
+            <div class="form-group" id="mentorNotifyStudentWrap">
+              <label for="mentorNotifyStudentSelect">Select Assigned Student</label>
+              <select id="mentorNotifyStudentSelect"></select>
+            </div>
+            <div class="form-group">
+              <label for="mentorNotifyChannel">Channel</label>
+              <select id="mentorNotifyChannel">
+                <option value="simulated_sms">Simulated SMS</option>
+                <option value="simulated_email">Simulated Email</option>
+                <option value="push_alert">Hostel App Alert</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="mentorNotifyMessage">Message (Optional)</label>
+              <textarea id="mentorNotifyMessage" rows="2" placeholder="Leave blank for automatic curfew reminder text"></textarea>
+            </div>
+            <button type="submit" class="btn btn-primary">Send Reminder Notification</button>
+            <div id="mentorNotifyMsg" class="status-msg" style="margin-top: 8px;"></div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>My Mentor Profile &amp; Hostel Schedule</h3>
+          </div>
+          <div class="telemetry-grid">
+            <div class="telemetry-item"><div class="label">Mentor Code</div><div class="val" id="mpCode">—</div></div>
+            <div class="telemetry-item"><div class="label">Department</div><div class="val" id="mpDept">—</div></div>
+            <div class="telemetry-item"><div class="label">Reminder Time</div><div class="val" id="mpRemTime">—</div></div>
+            <div class="telemetry-item"><div class="label">Curfew Cutoff</div><div class="val" id="mpCutoffTime">—</div></div>
+            <div class="telemetry-item"><div class="label">Check Interval</div><div class="val" id="mpInterval">—</div></div>
+            <div class="telemetry-item"><div class="label">Unread Alerts</div><div class="val" id="mpUnread">—</div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+    {% endif %}
+
+    {% if user.role == 'student' %}
+    <!-- ================================================================ -->
+    <!-- STUDENT TAB 1: PROFILE, MENTOR, CURFEW SCHEDULE & RECENT ALERTS  -->
+    <!-- ================================================================ -->
+    <section id="tab-student-profile" class="tab-panel">
+      <div class="card" id="studentFoldersCard" style="margin-bottom: 18px; border-color: rgba(59, 130, 246, 0.45);">
+        <div class="card-header">
+          <div>
+            <h3>&#128193; Registered Students Folder (Select Student ID)</h3>
+            <small style="color: var(--muted);">Newly registered students appear here automatically — click any folder to open that Student ID &amp; receive live Present pop-outs</small>
+          </div>
+          <div class="controls-row">
+            <span class="pill ok" id="stuFolderCountPill">0 Students</span>
+            <button id="toggleStuFoldersBtn" type="button" class="btn btn-sm">Collapse Folder</button>
+            <button id="refreshStudentFoldersBtn" type="button" class="btn btn-sm">Refresh</button>
+          </div>
+        </div>
+        <div id="studentFoldersGrid" class="folder-grid"></div>
+      </div>
+
+      <div class="equal-two-col" style="margin-bottom: 18px;">
+        <div class="card">
+          <div class="card-header">
+            <h3>My Hostel &amp; Mentor Profile</h3>
+            <div class="controls-row">
+              <button id="refreshStudentProfileBtn" type="button" class="btn btn-sm">Refresh</button>
+              <button id="clearStudentProfileBtn" type="button" class="btn btn-sm">Clear</button>
+            </div>
+          </div>
+          <div class="telemetry-grid" id="studentProfileGrid">
+            <div class="telemetry-item"><div class="label">Student ID</div><div class="val" id="spId">—</div></div>
+            <div class="telemetry-item"><div class="label">Full Name</div><div class="val" id="spName">—</div></div>
+            <div class="telemetry-item"><div class="label">Department</div><div class="val" id="spDept">—</div></div>
+            <div class="telemetry-item"><div class="label">Hostel Room</div><div class="val" id="spRoom">—</div></div>
+            <div class="telemetry-item"><div class="label">Phone</div><div class="val" id="spPhone">—</div></div>
+            <div class="telemetry-item"><div class="label">Account Username</div><div class="val" id="spUsername">—</div></div>
+            <div class="telemetry-item"><div class="label">Email</div><div class="val" id="spEmail">—</div></div>
+            <div class="telemetry-item"><div class="label">Face Registration</div><div class="val" id="spFace">—</div></div>
+            <div class="telemetry-item"><div class="label">Assigned Mentor</div><div class="val" id="spMentor">—</div></div>
+            <div class="telemetry-item"><div class="label">Mentor Contact &amp; Dept</div><div class="val" id="spMentorContact">—</div></div>
+          </div>
+
+          <hr style="border: 0; border-top: 1px solid var(--border); margin: 16px 0;" />
+          <div class="card-header" style="margin-bottom: 10px;">
+            <h3>Changeable Student Options (Saved to SQLite)</h3>
+            <span class="pill ok">Self-Editable</span>
+          </div>
+          <form id="studentProfileEditForm">
+            <div class="equal-two-col" style="gap: 10px;">
+              <div class="form-group">
+                <label for="spEditName">Display Name</label>
+                <input id="spEditName" required placeholder="Your full name" />
+              </div>
+              <div class="form-group">
+                <label for="spEditRoom">Hostel Room</label>
+                <input id="spEditRoom" placeholder="e.g. A-105" />
+              </div>
+              <div class="form-group">
+                <label for="spEditPhone">Phone Number</label>
+                <input id="spEditPhone" placeholder="+91-..." />
+              </div>
+              <div class="form-group">
+                <label for="spEditEmail">Email Address</label>
+                <input id="spEditEmail" type="email" placeholder="student@hostel.local" />
+              </div>
+              <div class="form-group" style="grid-column: span 2;">
+                <label for="spEditPassword">New Login Password (Optional)</label>
+                <input id="spEditPassword" type="password" placeholder="Leave blank to keep your current password" />
+              </div>
+            </div>
+            <div class="controls-row" style="margin-top: 8px;">
+              <button type="submit" class="btn btn-primary">Save My Changes</button>
+              <button type="button" id="spResetFormBtn" class="btn btn-sm">Reload From DB</button>
+            </div>
+            <div id="studentProfileEditMsg" class="status-msg" style="margin-top: 8px;"></div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>My Attendance Breakdown (Pie Chart)</h3>
+            <span class="pill ok">Database Stats</span>
+          </div>
+          <div class="pie-card-body">
+            <canvas id="studentPieCanvas" width="200" height="200" style="width: 200px; height: 200px;"></canvas>
+            <div class="pie-legend" id="studentPieLegend"></div>
+          </div>
+          <div class="telemetry-grid" style="margin-top: 6px;">
+            <div class="telemetry-item"><div class="label">Daily Reminder Time</div><div class="val" id="ssRemTime">—</div></div>
+            <div class="telemetry-item"><div class="label">Hostel Cutoff Time</div><div class="val" id="ssCutoffTime">—</div></div>
+            <div class="telemetry-item"><div class="label">Last Marked Check-In</div><div class="val" id="ssLastCheckin">—</div></div>
+            <div class="telemetry-item"><div class="label">Unread Notifications</div><div class="val" id="ssUnread">—</div></div>
+          </div>
+          <div class="banner ok" style="margin-top: 4px;">
+            Attendance is recorded automatically when you walk past the hostel camera. No manual scan button is required.
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3>My Recent Notifications (Latest 5)</h3>
+          <div class="controls-row">
+            <button id="refreshStudentRecentNotifsBtn" type="button" class="btn btn-sm">Refresh</button>
+            <button id="clearStudentRecentNotifsBtn" type="button" class="btn btn-sm">Clear</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Timestamp</th>
+                <th>Role</th>
+                <th>Channel</th>
+                <th>Notification</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="studentRecentNotifsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- STUDENT TAB 2: OWN ATTENDANCE HISTORY (READ-ONLY)                -->
+    <!-- ================================================================ -->
+    <section id="tab-student-attendance" class="tab-panel hidden">
+      <div class="card">
+        <div class="card-header">
+          <h3>My Attendance History (Read-Only from Database)</h3>
+          <div class="controls-row">
+            <input id="attFilterDate" type="date" style="width: auto;" />
+            <select id="attFilterStatus" style="width: auto; min-width: 120px;">
+              <option value="">All Status</option>
+              <option value="Present">Present</option>
+              <option value="Late">Late</option>
+              <option value="Absent">Absent</option>
+            </select>
+            <button id="attFilterBtn" type="button" class="btn btn-sm btn-primary">Filter</button>
+            <button id="attClearBtn" type="button" class="btn btn-sm">Reset Filters</button>
+            <button id="exportAttCsvBtn" type="button" class="btn btn-sm">Export CSV</button>
+            <button id="refreshStudentAttBtn" type="button" class="btn btn-sm">Refresh</button>
+            <button id="clearStudentAttBtn" type="button" class="btn btn-sm">Clear</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Day</th>
+                <th>Check-In Time</th>
+                <th>Status</th>
+                <th>Cutoff Status</th>
+                <th>Confidence</th>
+                <th>Verification Source</th>
+                <th>Mentor</th>
+                <th>Notification</th>
+              </tr>
+            </thead>
+            <tbody id="attendanceTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+    {% endif %}
+
+    {% if user.role in ('admin', 'mentor') %}
+    <!-- ================================================================ -->
+    <!-- SHARED ADMIN / MENTOR TAB: ATTENDANCE HISTORY                    -->
+    <!-- ================================================================ -->
+    <section id="tab-attendance" class="tab-panel hidden">
+      <div class="card">
+        <div class="card-header">
+          <h3>Attendance History (SQLite)</h3>
+          <div class="controls-row">
+            <input id="attFilterDate" type="date" style="width: auto;" />
+            <input id="attFilterStudent" type="text" placeholder="Filter Student ID..." style="width: 170px;" />
+            <select id="attFilterStatus" style="width: auto; min-width: 120px;">
+              <option value="">All Status</option>
+              <option value="Present">Present</option>
+              <option value="Late">Late</option>
+              <option value="Absent">Absent</option>
+            </select>
+            <button id="attFilterBtn" type="button" class="btn btn-sm btn-primary">Filter</button>
+            <button id="attClearBtn" type="button" class="btn btn-sm">Reset Filters</button>
+            <button id="exportAttCsvBtn" type="button" class="btn btn-sm">Export CSV</button>
+            <button id="refreshAttendanceBtn" type="button" class="btn btn-sm">Refresh</button>
+            <button id="clearAttendanceBtn" type="button" class="btn btn-sm">Clear</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Time</th>
+                <th>Student ID</th>
+                <th>Name</th>
+                <th>Department</th>
+                <th>Mentor</th>
+                <th>Status</th>
+                <th>Confidence</th>
+                <th>Source</th>
+                <th>Notification</th>
+              </tr>
+            </thead>
+            <tbody id="attendanceTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+    {% endif %}
+
+    <!-- ================================================================ -->
+    <!-- NOTIFICATIONS TAB (ALL ROLES, SCOPED; DEMO FOR ADMIN)            -->
+    <!-- ================================================================ -->
+    <section id="tab-notifications" class="tab-panel hidden">
+      {% if user.role == 'admin' %}
+      <div class="equal-two-col" style="margin-bottom: 18px;">
+        <div class="card">
+          <div class="card-header">
+            <h3>Notification Demo (Persists to SQLite)</h3>
+          </div>
+          <form id="notificationDemoForm">
+            <div class="form-group">
+              <label for="notifDemoMode">Demo Target</label>
+              <select id="notifDemoMode">
+                <option value="absent_students">Absent Alert (Separate Admin / Mentor / Student Msgs)</option>
+                <option value="selected_student">Student Message Only (Selected Student)</option>
+                <option value="selected_mentor">Mentor Message Only (Selected Mentor)</option>
+                <option value="admin_only">Admin Message Only (Admin Console)</option>
+                <option value="custom">Broadcast Demo Alert (All Roles)</option>
+              </select>
+            </div>
+            <div class="form-group hidden" id="notifStudentWrap">
+              <label for="notifStudentSelect">Select Student</label>
+              <select id="notifStudentSelect"></select>
+            </div>
+            <div class="form-group hidden" id="notifMentorWrap">
+              <label for="notifMentorSelect">Select Mentor</label>
+              <select id="notifMentorSelect"></select>
+            </div>
+            <div class="form-group">
+              <label for="notifDemoChannel">Channel</label>
+              <select id="notifDemoChannel">
+                <option value="simulated_sms">Simulated SMS</option>
+                <option value="simulated_email">Simulated Email</option>
+                <option value="push_alert">Hostel App Alert</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="notifDemoMessage">Custom Message (Optional)</label>
+              <textarea id="notifDemoMessage" rows="2" placeholder="Leave blank for automatic curfew/attendance alert text"></textarea>
+            </div>
+            <div class="controls-row">
+              <button type="submit" class="btn btn-primary">Run Notification Demo</button>
+              <button type="button" id="openFastForwardTabBtn" class="btn btn-sm">8:30 → 9:00 Fast-Forward Demo</button>
+            </div>
+            <div id="notifDemoMsg" class="status-msg" style="margin-top: 8px;"></div>
+          </form>
+        </div>
+
+        <div class="card">
+          <div class="card-header"><h3>Reminder Settings (SQLite)</h3></div>
+          <form id="reminderSettingsForm">
+            <div class="equal-two-col" style="gap: 10px;">
+              <div class="form-group">
+                <label for="remTimeInput">Reminder Time</label>
+                <input id="remTimeInput" type="time" required />
+              </div>
+              <div class="form-group">
+                <label for="remCutoffInput">Cutoff Time</label>
+                <input id="remCutoffInput" type="time" required />
+              </div>
+              <div class="form-group">
+                <label for="remIntervalInput">Interval (Minutes)</label>
+                <input id="remIntervalInput" type="number" min="1" max="240" required />
+              </div>
+              <div class="form-group">
+                <label for="remAutoNotifySelect">Auto Notify Absent</label>
+                <select id="remAutoNotifySelect">
+                  <option value="true">Enabled</option>
+                  <option value="false">Disabled</option>
+                </select>
+              </div>
+            </div>
+            <button type="submit" class="btn btn-primary">Save Reminder Settings</button>
+            <div id="remSettingsMsg" class="status-msg" style="margin-top: 8px;"></div>
+          </form>
+        </div>
+      </div>
+      {% endif %}
+
+      <div class="card">
+        <div class="card-header">
+          <h3>Notification History (SQLite)</h3>
+          <div class="controls-row">
+            <select id="notifStatusFilter" style="width: auto; min-width: 140px;">
+              <option value="">All Status</option>
+              <option value="Delivered">Delivered (Unread)</option>
+              <option value="Acknowledged">Acknowledged</option>
+            </select>
+            <button id="refreshNotifsBtn" type="button" class="btn btn-sm">Refresh</button>
+            <button id="clearNotifsBtn" type="button" class="btn btn-sm">Clear</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Timestamp</th>
+                <th>Recipient</th>
+                <th>Role</th>
+                <th>Channel</th>
+                <th>Message</th>
+                <th>Delivery Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="notificationsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    {% if user.role == 'admin' %}
+    <!-- ================================================================ -->
+    <!-- ADMIN TAB 6: JUDGE DEMO TIMELINE (LIVE FROM SQLITE)              -->
+    <!-- ================================================================ -->
+    <section id="tab-timeline" class="tab-panel hidden">
+      <div class="card" style="margin-bottom: 18px; border-color: rgba(59, 130, 246, 0.55);">
+        <div class="ff-header-bar">
+          <div>
+            <h2>8:30 PM → 9:00 PM Curfew Fast-Forward Demo (+5 Min Steps)</h2>
+            <small id="ffPhaseText" style="color: var(--muted);">
+              Step or auto-play every 5 minutes between 8:30 PM and 9:00 PM to show live role-isolated pop-outs &amp; timeline updates across Admin, Mentor, and Student tabs.
+            </small>
+          </div>
+          <div class="ff-clock-box">
+            <span class="pulse-dot"></span>
+            <span class="ff-clock-time" id="ffClockDisplay">Ready (8:30 PM)</span>
+          </div>
+        </div>
+
+        <div id="ffSlotBar" class="ff-slots"></div>
+
+        <div class="controls-row">
+          <button id="ffStepBtn" type="button" class="btn btn-primary">Fast-Forward +5 Min</button>
+          <button id="ffAutoPlayBtn" type="button" class="btn btn-success">Auto-Play 2s/Step (8:30 → 9:00)</button>
+          <button id="ffResetBtn" type="button" class="btn btn-sm">Reset to 8:30 PM</button>
+        </div>
+        <div id="ffStatusMsg" class="status-msg"></div>
+
+        <div style="margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--border);">
+          <div class="card-header" style="margin-bottom: 10px;">
+            <h3>8:30 PM → 9:00 PM Runtime Line (5-Minute Intervals)</h3>
+            <span class="pill ok">Live Interval Log</span>
+          </div>
+          <div id="ffRuntimeLine" class="timeline-list"></div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom: 18px;">
+        <div class="card-header">
+          <div>
+            <h2>End-to-End Demo Verification Timeline (Judge View)</h2>
+            <small style="color: var(--muted);">Live milestones and chronological events fetched directly from SQLite</small>
+          </div>
+          <div class="controls-row">
+            <button id="timelineRunDemoBtn" type="button" class="btn btn-sm btn-primary">Run Broadcast Demo Now</button>
+            <button id="refreshTimelineBtn" type="button" class="btn btn-sm">Refresh</button>
+            <button id="clearTimelineBtn" type="button" class="btn btn-sm">Clear</button>
+          </div>
+        </div>
+        <div id="timelineStageGrid" class="stage-grid"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3>Chronological Live Event Timeline</h3>
+          <span class="pill ok"><span class="pulse-dot"></span> Auto-Updating Live</span>
+        </div>
+        <div id="demoTimelineList" class="timeline-list">
+          <div style="color: var(--muted);">Loading timeline from SQLite...</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================ -->
+    <!-- ADMIN TAB 7: HARDWARE LOGS, ACTIVITY LOGS & DB BACKUPS           -->
+    <!-- ================================================================ -->
+    <section id="tab-system" class="tab-panel hidden">
+      <div class="equal-two-col" style="margin-bottom: 18px;">
+        <div class="card">
+          <div class="card-header">
+            <h3>Hardware Connection Logs (Camera &amp; ESP32)</h3>
+            <div class="controls-row">
+              <button id="testEsp32Btn" type="button" class="btn btn-sm">Log ESP32 Heartbeat</button>
+              <button id="refreshHardwareBtn" type="button" class="btn btn-sm">Refresh</button>
+              <button id="clearHardwareBtn" type="button" class="btn btn-sm">Clear</button>
+            </div>
+          </div>
+          <div class="table-wrap" style="max-height: 340px; overflow-y: auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Timestamp</th>
+                  <th>Device</th>
+                  <th>Status</th>
+                  <th>Details</th>
+                </tr>
+              </thead>
+              <tbody id="hardwareLogsBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Database Backup (SQLite)</h3>
+            <div class="controls-row">
+              <button id="backupDbBtn" type="button" class="btn btn-sm btn-primary">Backup Database Now</button>
+              <button id="refreshBackupsBtn" type="button" class="btn btn-sm">Refresh</button>
+              <button id="clearBackupsBtn" type="button" class="btn btn-sm">Clear</button>
+            </div>
+          </div>
+          <div id="backupStatusMsg" class="status-msg"></div>
+          <div class="table-wrap" style="max-height: 300px; overflow-y: auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Backup Filename</th>
+                  <th>Size</th>
+                  <th>Modified</th>
+                </tr>
+              </thead>
+              <tbody id="backupsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <h3>Activity Audit Logs (Login, Logout, Admin &amp; Auto Attendance)</h3>
+          <div class="controls-row">
+            <button id="refreshActivityBtn" type="button" class="btn btn-sm">Refresh</button>
+            <button id="clearActivityBtn" type="button" class="btn btn-sm">Clear</button>
+          </div>
+        </div>
+        <div class="table-wrap" style="max-height: 340px; overflow-y: auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Timestamp</th>
+                <th>User</th>
+                <th>Role</th>
+                <th>Action</th>
+                <th>Details</th>
+              </tr>
+            </thead>
+            <tbody id="activityLogsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+    {% endif %}
+  </main>
+
+  <div id="studentPresentModal" class="present-modal-backdrop hidden" role="dialog" aria-live="assertive">
+    <div class="present-modal-card">
+      <div class="present-modal-title">
+        <span>&#9989; Attendance Marked — You Are Present!</span>
+        <button id="studentPresentCloseBtn" type="button" class="btn btn-sm" style="padding: 2px 10px;">×</button>
+      </div>
+      <div id="studentPresentBody" style="font-size: 0.98rem; line-height: 1.45; color: var(--text);"></div>
+      <div id="studentPresentMeta" style="font-size: 0.82rem; color: var(--muted);"></div>
+      <div class="controls-row" style="justify-content: flex-end; margin-top: 4px;">
+        <button id="studentPresentAckBtn" type="button" class="btn btn-success">Acknowledge</button>
+        <button id="studentPresentDismissBtn" type="button" class="btn btn-sm">OK</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
+  <script src="{{ url_for('static', filename='js/camera.js', v='20261205x') }}"></script>
+  <script src="{{ url_for('static', filename='js/dashboard.js', v='20261205x') }}"></script>
+</body>
+</html>

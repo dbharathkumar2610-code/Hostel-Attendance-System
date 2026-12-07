@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: hostel-attendance-system
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: HOSTEL_DATA_DIR
+        value: /data
+      - key: HOSTEL_BACKUP_DIR
+        value: /data/backups
+      - key: FACE_MATCH_THRESHOLD
+        value: "0.50"

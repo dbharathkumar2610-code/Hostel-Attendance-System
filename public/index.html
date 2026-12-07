@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hostel Attendance — Camera Ready</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --err: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      padding: 24px;
+    }
+    .container {
+      width: 100%;
+      max-width: 900px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    h1 { margin: 0; font-size: 1.5rem; }
+    .badge {
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .badge.ok { color: var(--ok); border-color: rgba(34, 197, 94, 0.4); }
+    .badge.err { color: var(--err); border-color: rgba(239, 68, 68, 0.4); }
+    .grid {
+      display: grid;
+      grid-template-columns: 1.3fr 1fr;
+      gap: 20px;
+    }
+    @media (max-width: 768px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .video-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      background: #020617;
+      border-radius: 10px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    video, canvas, img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    video.mirrored { transform: scaleX(-1); }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    select, button {
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 9px 14px;
+      font-size: 0.9rem;
+      cursor: pointer;
+    }
+    select { flex: 1; min-width: 180px; }
+    button.primary {
+      background: var(--accent);
+      color: #082f49;
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .status { font-size: 0.88rem; color: var(--muted); min-height: 1.2em; }
+    .status.err { color: var(--err); }
+    .status.ok { color: var(--ok); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Hostel Attendance — Camera Console</h1>
+      <span id="serverBadge" class="badge">Checking server...</span>
+    </header>
+
+    <div class="grid">
+      <section class="card">
+        <div class="video-wrap">
+          <video id="video" autoplay playsinline muted class="mirrored"></video>
+        </div>
+        <div class="controls">
+          <select id="cameraSelect" aria-label="Select Camera"></select>
+          <button id="startBtn" class="primary">Start Camera</button>
+          <button id="stopBtn" disabled>Stop</button>
+          <button id="mirrorBtn">Mirror: On</button>
+          <button id="captureBtn" disabled>Capture Snapshot</button>
+        </div>
+        <div id="cameraStatus" class="status">Click "Start Camera" to allow browser camera access.</div>
+      </section>
+
+      <section class="card">
+        <strong>Last Snapshot</strong>
+        <div class="video-wrap">
+          <canvas id="canvas" hidden></canvas>
+          <img id="preview" alt="Captured snapshot preview" hidden />
+          <span id="placeholder" style="color: var(--muted); font-size: 0.9rem;">No snapshot captured yet</span>
+        </div>
+        <div class="controls">
+          <button id="uploadBtn" class="primary" disabled>Save to Server</button>
+        </div>
+        <div id="uploadStatus" class="status"></div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const preview = document.getElementById('preview');
+    const placeholder = document.getElementById('placeholder');
+    const cameraSelect = document.getElementById('cameraSelect');
+    const startBtn = document.getElementById('startBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const mirrorBtn = document.getElementById('mirrorBtn');
+    const captureBtn = document.getElementById('captureBtn');
+    const uploadBtn = document.getElementById('uploadBtn');
+    const cameraStatus = document.getElementById('cameraStatus');
+    const uploadStatus = document.getElementById('uploadStatus');
+    const serverBadge = document.getElementById('serverBadge');
+
+    let stream = null;
+    let mirrored = true;
+    let lastBlob = null;
+
+    function setStatus(el, text, type = '') {
+      el.textContent = text;
+      el.className = `status ${type}`.trim();
+    }
+
+    async function checkServer() {
+      try {
+        const res = await fetch('/api/health');
+        const data = await res.json();
+        if (data.ok) {
+          serverBadge.textContent = 'Server Online';
+          serverBadge.className = 'badge ok';
+        }
+      } catch {
+        serverBadge.textContent = 'Server Offline';
+        serverBadge.className = 'badge err';
+      }
+    }
+
+    async function loadCameras() {
+      if (!navigator.mediaDevices?.enumerateDevices) return;
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const cams = devices.filter((d) => d.kind === 'videoinput');
+      const current = cameraSelect.value;
+      cameraSelect.innerHTML = '';
+      cams.forEach((cam, i) => {
+        const opt = document.createElement('option');
+        opt.value = cam.deviceId;
+        opt.textContent = cam.label || `Camera ${i + 1}`;
+        cameraSelect.appendChild(opt);
+      });
+      if (current) cameraSelect.value = current;
+    }
+
+    async function startCamera() {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setStatus(cameraStatus, 'Camera API unavailable. Open via http://localhost or https://', 'err');
+        return;
+      }
+      stopCamera();
+      try {
+        const deviceId = cameraSelect.value;
+        const constraints = {
+          video: deviceId ? { deviceId: { exact: deviceId } } : { facingMode: 'user' },
+          audio: false
+        };
+        stream = await navigator.mediaDevices.getUserMedia(constraints);
+        video.srcObject = stream;
+        await loadCameras();
+        startBtn.disabled = true;
+        stopBtn.disabled = false;
+        captureBtn.disabled = false;
+        setStatus(cameraStatus, 'Camera active.', 'ok');
+      } catch (err) {
+        setStatus(cameraStatus, `Camera error: ${err.message}`, 'err');
+      }
+    }
+
+    function stopCamera() {
+      if (stream) {
+        stream.getTracks().forEach((t) => t.stop());
+        stream = null;
+      }
+      video.srcObject = null;
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+      captureBtn.disabled = true;
+    }
+
+    mirrorBtn.addEventListener('click', () => {
+      mirrored = !mirrored;
+      video.classList.toggle('mirrored', mirrored);
+      mirrorBtn.textContent = `Mirror: ${mirrored ? 'On' : 'Off'}`;
+    });
+
+    captureBtn.addEventListener('click', () => {
+      if (!stream) return;
+      const w = video.videoWidth || 640;
+      const h = video.videoHeight || 480;
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.save();
+      if (mirrored) {
+        ctx.translate(w, 0);
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(video, 0, 0, w, h);
+      ctx.restore();
+
+      canvas.toBlob((blob) => {
+        if (!blob) return;
+        lastBlob = blob;
+        preview.src = URL.createObjectURL(blob);
+        preview.hidden = false;
+        placeholder.hidden = true;
+        uploadBtn.disabled = false;
+        setStatus(uploadStatus, 'Snapshot ready to save.');
+      }, 'image/png');
+    });
+
+    uploadBtn.addEventListener('click', async () => {
+      if (!lastBlob) return;
+      const form = new FormData();
+      form.append('photo', lastBlob, 'snapshot.png');
+      try {
+        const res = await fetch('/api/snapshot', { method: 'POST', body: form });
+        const data = await res.json();
+        if (data.ok) {
+          setStatus(uploadStatus, `Saved: ${data.url}`, 'ok');
+        } else {
+          setStatus(uploadStatus, data.error || 'Upload failed', 'err');
+        }
+      } catch (err) {
+        setStatus(uploadStatus, `Upload error: ${err.message}`, 'err');
+      }
+    });
+
+    startBtn.addEventListener('click', startCamera);
+    stopBtn.addEventListener('click', () => {
+      stopCamera();
+      setStatus(cameraStatus, 'Camera stopped.');
+    });
+    cameraSelect.addEventListener('change', () => {
+      if (stream) startCamera();
+    });
+
+    checkServer();
+    loadCameras();
+  </script>
+</body>
+</html>
